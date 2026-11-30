@@ -1,0 +1,7 @@
+{
+  "version": "1.2.8",
+  "releaseDate": "2026-11-30",
+  "changelog": "新增自动更新能力：设置里可检查新版本，一键自动下载、sha256 校验并静默安装（数据不受影响）。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.2.8/privatebook_1.2.8_all.fpk",
+  "sha256": "78167396f74188e613f899fe91cb5d9d52b9fa77e057828b44a8d07cdb118220"
+}
