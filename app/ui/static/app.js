@@ -964,6 +964,18 @@
       .catch(function (e) { toast(e.message, true); });
   });
 
+  // ---------------- 手动锁定（v1.4.0）：暂时离开一键锁 ----------------
+  // 后端作废全部会话 + 清内存解锁态 → 所有窗口都回登录页；数据仍是
+  // 加密落盘的，重新登录即恢复，不影响内容。
+  $("#btnLock").addEventListener("click", function () {
+    if (!vaultToken) { toast("请先登录", true); return; }
+    api("POST", "api/vault/lock").then(function () {
+      setToken("");
+      vaultShow("lock");
+      toast("已锁定");
+    }).catch(function (e) { toast(e.message, true); });
+  });
+
   function openSettingsModal(s) {
     openModal(
       '<h3 class="modal-title">设置</h3>' +

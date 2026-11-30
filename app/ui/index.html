@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>私人手册</title>
 <link rel="icon" href="images/icon_64.png">
-<link rel="stylesheet" href="static/app.css?v=1.3.0">
+<link rel="stylesheet" href="static/app.css?v=1.4.0">
 </head>
 <body>
 <!-- v1.3.0：标题栏提升为整幅横带——背景与内容区有差异、底部分隔线拉通整个窗口 -->
@@ -28,6 +28,13 @@
         <button class="tab" data-tab="favor">人情账本</button>
         <button class="tab" data-tab="notes">随手记</button>
       </nav>
+      <button class="btn-icon" id="btnLock" aria-label="锁定" title="锁定（暂时离开时保护数据）">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+             stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+        </svg>
+      </button>
       <button class="btn-icon" id="btnSettings" aria-label="设置" title="设置">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
              stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -117,6 +124,6 @@
 </div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="static/app.js?v=1.3.0"></script>
+<script src="static/app.js?v=1.4.0"></script>
 </body>
 </html>

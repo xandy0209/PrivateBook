@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "releaseDate": "2026-11-30",
-  "changelog": "顶栏改版——标题栏背景色与下方内容区做出区分、底部分隔线拉通整个窗口宽度。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.3.0/privatebook_1.3.0_all.fpk",
-  "sha256": "1bac146f0f8367913bca6ad822cdc28ae6c0c21b0b80373247efc2f2800bf74e"
+  "changelog": "新增手动锁定——顶栏新增锁形按钮，暂时离开时一键锁定（作废全部会话并清内存密钥，所有窗口回到登录页，数据仍加密落盘不受影响）。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.0/privatebook_1.4.0_all.fpk",
+  "sha256": "44a237b588a8e36b8a9bef0daa3d2e9342a9ae4240c23bca85e3262fa780d8a2"
 }

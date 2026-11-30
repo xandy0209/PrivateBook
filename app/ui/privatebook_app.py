@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -492,6 +492,19 @@ def _vault_require_token(headers, query=None):
 
 
 # ---- 密码库路由 ----
+
+def _vault_lock_api(_m, _path, query, headers, _body):
+    """手动锁定（v1.4.0）：暂时离开时一键锁定。
+
+    复用 vault_lock()：清内存解锁态（entries/密钥）+ 作废全部会话 token，
+    所有窗口（含其他标签页）下一次 API 调用都会 401 回登录页——锁定的是
+    整个应用而不是单个窗口，符合「离开电脑别人不能操作」的语义。
+    放登录墙内：未登录者本就无会话可锁，且防同网段恶意反复锁定。
+    """
+    _vault_require_token(headers, query)
+    vault_lock()
+    return _json_bytes({"ok": True})
+
 
 def _vault_status(_m, _path, _query, headers, _body):
     return _json_bytes({
@@ -1602,6 +1615,7 @@ _ROUTES = {
     ("GET", "/api/vault/status"): _vault_status,
     ("POST", "/api/vault/setup"): _vault_setup,
     ("POST", "/api/vault/unlock"): _vault_unlock,
+    ("POST", "/api/vault/lock"): _vault_lock_api,
     ("GET", "/api/vault/entries"): _vault_entries,
     ("POST", "/api/vault/entries"): _vault_entry_add,
     ("POST", "/api/vault/password/change"): _vault_password_change,
