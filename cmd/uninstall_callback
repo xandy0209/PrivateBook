@@ -1,0 +1,35 @@
+#!/bin/bash
+# ---------------------------------------------------------------------------
+# uninstall_callback —— 卸载清理后执行
+#
+#   1. 停掉本应用进程（pidfile）、清掉冷 socket
+#   2. 清理 trim_sac 两张表里本应用的登记行（桌面图标注册，2026-11-29 铁律 A
+#      的对应清理：fnOS 卸载不保证清它，残行会成为孤儿）
+#
+# 用户数据（vault.enc / favor.json / notes.json / images/）位于 data-share，
+# 是否删除由 fnOS 应用中心按用户选择处理，这里不主动删。
+# ---------------------------------------------------------------------------
+set -uo pipefail
+
+APP_NAME="privatebook"
+RUN_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
+PID_FILE="${RUN_DIR}/privatebook_server.pid"
+
+if [ -f "${PID_FILE}" ]; then
+    pid=$(cat "${PID_FILE}" 2>/dev/null)
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        kill "${pid}" 2>/dev/null || true
+        sleep 1
+        kill -9 "${pid}" 2>/dev/null || true
+    fi
+    rm -f "${PID_FILE}" 2>/dev/null || true
+fi
+
+rm -f "${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}/privatebook.sock" 2>/dev/null || true
+
+# ---- trim_sac 两张表清理（尽力而为，失败不影响卸载）----
+PSQL_CMD="sudo -u postgres psql -d trim_sac -t -A -c"
+$PSQL_CMD "DELETE FROM entry WHERE app_name = 'privatebook';" >/dev/null 2>&1 || true
+$PSQL_CMD "DELETE FROM user_desktop_entry WHERE app_name = 'privatebook';" >/dev/null 2>&1 || true
+
+exit 0

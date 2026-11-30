@@ -1,0 +1,14 @@
+#!/bin/bash
+# ---------------------------------------------------------------------------
+# upgrade_callback —— 升级后执行：确保数据目录齐全 + 重启服务
+# ---------------------------------------------------------------------------
+set -uo pipefail
+
+APP_NAME="privatebook"
+CMD_DIR="/var/apps/${APP_NAME}/cmd"
+
+if [ -x "${CMD_DIR}/install_callback" ]; then
+    bash "${CMD_DIR}/install_callback"
+fi
+
+exit 0
