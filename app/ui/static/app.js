@@ -968,6 +968,13 @@
       '<div class="set-label">账号</div>' +
       '<div class="set-path">当前：' + esc(s.username || "") + "</div>" +
       '<div class="set-row"><button class="btn" id="btnAccount">修改账号（用户名 / 密码）</button></div>' +
+      "</div>" +
+      '<div class="set-block">' +
+      '<div class="set-label">软件更新</div>' +
+      '<div class="set-path">当前版本：v' + esc(s.version || "") + '</div>' +
+      '<div class="set-row"><button class="btn" id="btnUpdCheck">检查更新</button></div>' +
+      '<div id="updInfo" class="set-hint"></div>' +
+      '<div class="set-hint">检查 GitHub 仓库的新版本；发现新版本后一键自动下载、校验并静默安装，数据不受影响。</div>' +
       "</div>"
       // v1.2.5：底部「关闭」按钮移除——标题栏右侧叉叉（×）/ 点遮罩 / Esc 均可关闭
     );
@@ -1039,6 +1046,55 @@
           closeModal();
         })
         .catch(function (e) { toast(e.message, true); });
+    });
+    // ---- 软件更新（v1.2.8）：检查 → 确认 → 自动下载/校验/静默安装 → 轮询进度 ----
+    function updInfo(html) { $("#updInfo").innerHTML = html; }
+    function waitServerBack() {
+      // 安装会重启服务并清掉登录会话：等应用回来了就整页刷新（回到登录页）
+      api("GET", "api/vault/status").then(function () { location.reload(); })
+        .catch(function () { setTimeout(waitServerBack, 3000); });
+    }
+    function pollUpdateStatus() {
+      api("GET", "api/update/status", null, { token: vaultToken })
+        .then(function (st) {
+          var map = {
+            queued: "排队中…",
+            downloading: "下载中 " + (st.progress || 0) + "%",
+            verifying: "校验安装包…",
+            installing: "静默安装中（无需操作）…",
+            restarting: "安装完成，服务重启中，页面即将自动刷新…",
+            done: "更新完成",
+            error: "更新失败：" + esc(st.error || "未知错误")
+          };
+          updInfo(map[st.phase] || esc(st.message || ""));
+          if (st.phase === "restarting") { waitServerBack(); return; }
+          if (st.phase === "error" || st.phase === "done") return;
+          setTimeout(pollUpdateStatus, 1000);
+        })
+        .catch(function () { setTimeout(pollUpdateStatus, 2500); });
+    }
+    $("#btnUpdCheck").addEventListener("click", function () {
+      if (!vaultToken) { toast("请先登录", true); return; }
+      updInfo("检查中…");
+      api("GET", "api/update/check", null, { token: vaultToken })
+        .then(function (r) {
+          if (!r.hasUpdate) {
+            updInfo("已是最新版本（v" + esc(r.current) + "）");
+            return;
+          }
+          updInfo('<span style="color:var(--accent,#c00)">发现新版本 v' + esc(r.latest) + '</span>' +
+            (r.changelog ? "：" + esc(r.changelog) : "") +
+            ' <button class="btn sm primary" id="btnUpdDo">立即更新</button>');
+          $("#btnUpdDo").addEventListener("click", function () {
+            updInfo("排队中…");
+            api("POST", "api/update/start",
+                { version: r.latest, downloadUrl: r.downloadUrl, sha256: r.sha256 },
+                { token: vaultToken })
+              .then(function () { pollUpdateStatus(); })
+              .catch(function (e) { updInfo("更新失败：" + esc(e.message)); });
+          });
+        })
+        .catch(function (e) { updInfo("检查失败：" + esc(e.message)); });
     });
     $("#btnBackup").addEventListener("click", function () {
       if (!vaultToken) { toast("请先登录", true); return; }

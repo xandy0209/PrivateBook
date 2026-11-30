@@ -25,13 +25,17 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
+import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.8"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -86,17 +90,20 @@ VAULT_FILE = os.path.join(DATA_DIR, "vault.enc")
 ACCOUNT_FILE = os.path.join(DATA_DIR, "account.json")
 FAVOR_FILE = os.path.join(DATA_DIR, "favor.json")
 NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
+UPDATE_DIR = os.path.join(DATA_DIR, "update")
 
 
 def _apply_data_dir(new_dir):
     """切换数据目录：同步更新全部派生路径（模块级全局）。"""
     global DATA_DIR, IMAGES_DIR, VAULT_FILE, ACCOUNT_FILE, FAVOR_FILE, NOTES_FILE
+    global UPDATE_DIR
     DATA_DIR = os.path.realpath(new_dir)
     IMAGES_DIR = os.path.join(DATA_DIR, "images")
     VAULT_FILE = os.path.join(DATA_DIR, "vault.enc")
     ACCOUNT_FILE = os.path.join(DATA_DIR, "account.json")
     FAVOR_FILE = os.path.join(DATA_DIR, "favor.json")
     NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
+    UPDATE_DIR = os.path.join(DATA_DIR, "update")
 
 # ----------------------------- 通用工具 -----------------------------
 
@@ -1131,6 +1138,259 @@ def _log(msg):
 
 
 # ============================================================
+# 自动更新（v1.2.8）：仓库公开，匿名检查 GitHub 上的新版本并静默安装。
+# 参考实现：fnstyle_server.py（久经实机验证的 脱离会话安装器 模式）。
+# 链路：/api/update/check 拉版本清单 → 前端确认 → /api/update/start
+#       worker 线程下载(镜像候选) + sha256 校验 → 脱离会话安装脚本
+#       （appcenter-cli uninstall + install-fpk 原卷重试）→
+#       /api/update/status 轮询进度；数据在 data-share，卸载重装不丢。
+# ============================================================
+
+GITHUB_REPO = "xandy0209/PrivateBook"
+_REPO_RAW = "https://raw.githubusercontent.com/%s/main/version.json" % GITHUB_REPO
+# 版本清单候选（任一可用即可）：直连 + gh 加速代理 + jsDelivr（分支缓存略滞后，仅兜底）
+_VERSION_URLS = [
+    _REPO_RAW,
+    "https://ghfast.top/" + _REPO_RAW,
+    "https://gh-proxy.com/" + _REPO_RAW,
+    "https://ghproxy.net/" + _REPO_RAW,
+    "https://github.moeyy.xyz/" + _REPO_RAW,
+    "https://ghproxy.cc/" + _REPO_RAW,
+    "https://fastly.jsdelivr.net/gh/xandy0209/PrivateBook@main/version.json",
+    "https://gcore.jsdelivr.net/gh/xandy0209/PrivateBook@main/version.json",
+    "https://testingcf.jsdelivr.net/gh/xandy0209/PrivateBook@main/version.json",
+    "https://cdn.jsdelivr.net/gh/xandy0209/PrivateBook@main/version.json",
+]
+# fpk 下载候选：Release 直链 + gh 加速代理（jsDelivr 不伺服 Release 资产）
+_DL_PROXIES = ("https://ghfast.top/", "https://gh-proxy.com/",
+               "https://ghproxy.net/", "https://github.moeyy.xyz/",
+               "https://ghproxy.cc/")
+
+UPDATE_LOCK = threading.Lock()
+UPDATE_STATE = {"phase": "idle", "progress": 0, "version": "",
+                "message": "", "error": ""}
+
+
+def _update_set(**kw):
+    with UPDATE_LOCK:
+        for k, v in kw.items():
+            if k in UPDATE_STATE:
+                UPDATE_STATE[k] = v
+
+
+def _ver_tuple(v):
+    """'1.2.10' → (1,2,10)；容忍 v 前缀与非数字段（按 0 处理）。"""
+    v = (v or "").strip().lstrip("vV")
+    parts = []
+    for seg in re.split(r"[.\-]", v):
+        m = re.match(r"(\d+)", seg)
+        parts.append(int(m.group(1)) if m else 0)
+        if len(parts) >= 4:
+            break
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:4])
+
+
+def _fetch_text_any(urls, timeout=20):
+    """依次尝试候选地址拉文本，任一成功即返回；全失败抛最后一个异常。"""
+    last = None
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "privatebook-updater"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", "replace")
+        except Exception as e:
+            last = e
+            _log("拉取失败 %s : %s" % (url, e))
+    raise last or RuntimeError("所有地址均失败")
+
+
+def _update_check(_m, _path, _query, headers, _body):
+    _vault_require_token(headers, _query)
+    raw = _fetch_text_any(_VERSION_URLS)
+    try:
+        info = json.loads(raw)
+    except Exception:
+        raise ApiError("版本清单格式异常（不是合法 JSON）", 500)
+    latest = (info.get("version") or "").strip()
+    return _json_bytes({
+        "current": APP_VERSION,
+        "latest": latest,
+        "hasUpdate": bool(latest) and _ver_tuple(latest) > _ver_tuple(APP_VERSION),
+        "changelog": info.get("changelog") or "",
+        "downloadUrl": info.get("downloadUrl") or "",
+        "sha256": info.get("sha256") or "",
+        "releaseDate": info.get("releaseDate") or "",
+    })
+
+
+def _sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(65536), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def _download_any(urls, dest, progress_cb):
+    """依次尝试候选下载地址（任一成功即返回字节数）；失败时抛异常。"""
+    last = None
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                total = int(resp.headers.get("Content-Length", "0") or "0")
+                got = 0
+                with open(dest, "wb") as f:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        got += len(chunk)
+                        if total:
+                            progress_cb(min(100, got * 100 // total))
+                return got
+        except Exception as e:
+            last = e
+            _log("下载失败 %s : %s" % (url, e))
+    raise last or RuntimeError("所有下载地址均失败")
+
+
+def _launch_detached_installer(fpk, version):
+    """完全脱离本服务会话地执行安装，确保本服务被杀也不影响安装继续。
+
+    ⚠️ 关键点（继承 fnstyle 1.1.10~1.1.13 实测教训）：
+    1. 本机预装的是 appcenter-cli（/usr/local/bin/appcenter-cli）；
+       install-fpk 对已安装应用是空操作，升级必须先 uninstall 再 install-fpk。
+    2. 卸载后的全新安装必须 --volume 指定存储卷（否则假成功）；
+       卸载前从 target 软链解析原安装卷，装回时优先原卷、失败逐卷重试。
+    3. 成败写结果标记文件，/api/update/status 读到 error 标记时把
+       restarting 改判为 error，前端才能显示失败并重试。
+    4. 数据安全：私人手册数据全在 data-share（@appshare），卸载不动它，
+       无需备份/恢复步骤（fnstyle 同款结论，已实机多次验证）。
+    """
+    log_path = os.path.join(UPDATE_DIR, "update.log")
+    result_path = os.path.join(UPDATE_DIR, "update_result")
+    try:
+        if os.path.exists(result_path):
+            os.remove(result_path)
+    except Exception:
+        pass
+    script = (
+        "#!/bin/bash\n"
+        "FPK='%s'\nLOG='%s'\nVER='%s'\nRESULT='%s'\n"
+        "echo \"[$(date)] bootstrap update to $VER\" >> \"$LOG\"\n"
+        "CLI=\"$(command -v appcenter-cli 2>/dev/null || true)\"\n"
+        "if [ -z \"$CLI\" ]; then CLI=\"/usr/local/bin/appcenter-cli\"; fi\n"
+        "if [ ! -x \"$CLI\" ]; then\n"
+        "  echo \"[$(date)] 致命：找不到 appcenter-cli（PATH=$PATH）\" >> \"$LOG\"\n"
+        "  echo \"error:找不到 appcenter-cli，无法执行自动安装\" > \"$RESULT\"\n"
+        "  exit 1\n"
+        "fi\n"
+        "echo \"[$(date)] cli: $CLI\" >> \"$LOG\"\n"
+        "VOL=''\n"
+        "TGT=\"$(readlink -f /var/apps/privatebook/target 2>/dev/null || true)\"\n"
+        "case \"$TGT\" in /vol[0-9]*) VOL=\"${TGT#/vol}\"; VOL=\"${VOL%%%%/*}\";; esac\n"
+        "echo \"[$(date)] 原安装卷: ${VOL:-未知}（$TGT）\" >> \"$LOG\"\n"
+        "echo \"[$(date)] uninstall privatebook\" >> \"$LOG\"\n"
+        "yes 2>/dev/null | timeout 300 \"$CLI\" uninstall privatebook >> \"$LOG\" 2>&1 || true\n"
+        "echo \"[$(date)] install-fpk\" >> \"$LOG\"\n"
+        "if [ -n \"$VOL\" ]; then\n"
+        "  timeout 600 \"$CLI\" install-fpk \"$FPK\" --volume \"$VOL\" >> \"$LOG\" 2>&1\n"
+        "else\n"
+        "  timeout 600 \"$CLI\" install-fpk \"$FPK\" >> \"$LOG\" 2>&1\n"
+        "fi\n"
+        "ok=0\n"
+        "for v in \"$VOL\" 1 2 3 4; do\n"
+        "  [ -z \"$v\" ] && continue\n"
+        "  if [ -d /var/apps/privatebook ] || [ -d /usr/local/apps/@appcenter/privatebook ]; then ok=1; break; fi\n"
+        "  echo \"[$(date)] 未检出安装目录，重试 --volume $v\" >> \"$LOG\"\n"
+        "  timeout 600 \"$CLI\" install-fpk \"$FPK\" --volume \"$v\" >> \"$LOG\" 2>&1\n"
+        "done\n"
+        "if [ \"$ok\" -eq 1 ]; then\n"
+        "  echo \"[$(date)] updater exit ok\" >> \"$LOG\"\n"
+        "  echo ok > \"$RESULT\"\n"
+        "else\n"
+        "  echo \"[$(date)] updater exit 失败：重试各卷后仍未安装成功\" >> \"$LOG\"\n"
+        "  echo \"error:自动安装失败（已尝试各存储卷，详见 $LOG）\" > \"$RESULT\"\n"
+        "fi\n"
+    ) % (fpk, log_path, version, result_path)
+    script_path = os.path.join(UPDATE_DIR, "updater.sh")
+    with open(script_path, "w") as f:
+        f.write(script)
+    os.chmod(script_path, 0o755)
+    _log("启动脱离会话安装脚本: %s" % script_path)
+    env = dict(os.environ)
+    env["PATH"] = "/usr/local/bin:/usr/trim/bin:" + env.get("PATH", "")
+    # start_new_session=True 等价 setsid：本服务被应用中心重启杀掉也不影响安装
+    subprocess.Popen(
+        ["bash", script_path],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, env=env,
+        start_new_session=True,
+    )
+
+
+def _update_worker(url, version, sha256):
+    try:
+        os.makedirs(UPDATE_DIR, exist_ok=True)
+        fpk = os.path.join(UPDATE_DIR, "update_%s.fpk" % version)
+        _update_set(phase="downloading", progress=0, version=version,
+                    message="正在下载更新包…", error="")
+        cands = [url] + [p + url for p in _DL_PROXIES]
+        _download_any(cands, fpk, lambda p: _update_set(progress=p))
+        _update_set(phase="verifying", message="正在校验安装包…")
+        if sha256:
+            actual = _sha256_of(fpk)
+            if actual.lower() != sha256.lower():
+                raise RuntimeError("校验失败：期望 %s 实际 %s" % (sha256[:12], actual[:12]))
+        _update_set(phase="installing", progress=100, message="正在静默安装更新（无需操作）…")
+        _launch_detached_installer(fpk, version)
+        time.sleep(3)
+        _update_set(phase="restarting", message="更新已应用，服务即将重启…")
+    except Exception as e:
+        _update_set(phase="error", error=str(e), message="更新失败：%s" % e)
+        _log("自动更新失败: %s" % e)
+
+
+def _update_start(_m, _path, _query, headers, body):
+    _vault_require_token(headers, _query)
+    url = ((body or {}).get("downloadUrl") or "").strip()
+    version = ((body or {}).get("version") or "").strip()
+    sha256 = ((body or {}).get("sha256") or "").strip()
+    if not url or not version:
+        raise ApiError("缺少 downloadUrl 或 version", 400)
+    with UPDATE_LOCK:
+        if UPDATE_STATE["phase"] not in ("idle", "done", "error"):
+            raise ApiError("已有更新任务进行中", 409)
+        UPDATE_STATE.update(phase="queued", progress=0, version=version,
+                            message="已接收更新请求", error="")
+    threading.Thread(target=_update_worker, args=(url, version, sha256),
+                     daemon=True).start()
+    return _json_bytes({"ok": True, "phase": "queued"})
+
+
+def _update_status(_m, _path, _query, headers, _body):
+    _vault_require_token(headers, _query)
+    with UPDATE_LOCK:
+        st = dict(UPDATE_STATE)
+    # 安装脚本的结果标记：脚本失败时状态不会自然离开 restarting
+    #（服务没被重启），必须依据标记把 phase 改判为 error。
+    if st.get("phase") == "restarting":
+        try:
+            with open(os.path.join(UPDATE_DIR, "update_result")) as f:
+                r = f.read().strip()
+            if r.startswith("error"):
+                st["phase"] = "error"
+                st["error"] = r.split(":", 1)[1] if ":" in r else r
+        except Exception:
+            pass
+    return _json_bytes(st)
+
+
+# ============================================================
 # 路由表
 # ============================================================
 # (method, 精确路径或前缀匹配标记) → handler
@@ -1367,6 +1627,11 @@ _ROUTES = {
     ("GET", "/api/browse"): _settings_browse,
     ("GET", "/api/backup"): _backup_export,
     ("POST", "/api/restore"): _restore,
+
+    # ---- 自动更新（v1.2.8）----
+    ("GET", "/api/update/check"): _update_check,
+    ("POST", "/api/update/start"): _update_start,
+    ("GET", "/api/update/status"): _update_status,
 }
 
 
