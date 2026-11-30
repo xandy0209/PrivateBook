@@ -1,0 +1,18 @@
+{
+    "data-share":
+    {
+        "shares":
+        [
+            {
+                "name": "privatebook",
+                "permission":
+                {
+                    "rw":
+                    [
+                        "privatebook"
+                    ]
+                }
+            }
+        ]
+    }
+}

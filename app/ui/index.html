@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>私人手册</title>
+<link rel="icon" href="images/icon_64.png">
+<link rel="stylesheet" href="static/app.css?v=1.2.7">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <img class="logo" src="images/icon_64.png" alt="">
+      <div>
+        <div class="title-row">
+          <h1>私人手册</h1>
+          <span class="ver" id="verTag"></span>
+        </div>
+        <p class="sub">记录账号密码、人情往来与生活随笔</p>
+      </div>
+    </div>
+    <!-- v1.0.9：登录前隐藏整个功能区（标签 + 设置），只留登录/创建账号界面 -->
+    <div class="topbar-right hidden" id="topbarRight">
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="vault">密码库</button>
+        <button class="tab" data-tab="favor">人情账本</button>
+        <button class="tab" data-tab="notes">随手记</button>
+      </nav>
+      <button class="btn-icon" id="btnSettings" aria-label="设置" title="设置">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+             stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= 密码库 ================= -->
+    <section id="view-vault" class="view active">
+      <!-- 未创建账号 -->
+      <div id="vaultSetup" class="card center-card hidden">
+        <h2>创建登录账号</h2>
+        <p class="muted">账号密码用于登录本应用，密码同时加密本机上的数据文件，忘记后无法找回，请牢记。</p>
+        <div class="form">
+          <label>用户名</label>
+          <input type="text" id="setupUser" placeholder="2~32 个字符" autocomplete="username">
+          <label>密码</label>
+          <input type="password" id="setupPass1" autocomplete="new-password" placeholder="至少 6 位">
+          <label>确认密码</label>
+          <input type="password" id="setupPass2" autocomplete="new-password" placeholder="再输入一次">
+          <button class="btn primary" id="btnSetup">创建账号</button>
+        </div>
+      </div>
+      <!-- 未登录 -->
+      <div id="vaultLock" class="card center-card hidden">
+        <h2>登录</h2>
+        <p class="muted">输入账号密码登录</p>
+        <div class="form">
+          <input type="text" id="unlockUser" placeholder="用户名" autocomplete="username">
+          <input type="password" id="unlockPass" placeholder="密码" autocomplete="current-password">
+          <button class="btn primary" id="btnUnlock">登录</button>
+        </div>
+      </div>
+      <!-- 已登录 -->
+      <div id="vaultMain" class="hidden">
+        <div class="toolbar">
+          <input type="search" id="vaultKw" class="grow" placeholder="搜索标题 / 用户名 / 网址 / 备注">
+          <button class="btn primary" id="btnAddEntry">＋ 新增记录</button>
+        </div>
+        <div id="vaultList" class="entry-list"></div>
+      </div>
+    </section>
+
+    <!-- ================= 人情账本 ================= -->
+    <section id="view-favor" class="view">
+      <div class="stat-grid" id="favorStats"></div>
+      <div class="toolbar">
+        <div class="seg" id="favorViewSeg">
+          <button class="seg-btn active" data-favorview="flow">流水</button>
+          <button class="seg-btn" data-favorview="persons">按人</button>
+        </div>
+        <select id="favorFilterPerson" class="grow"></select>
+        <select id="favorFilterDir">
+          <option value="">全部方向</option>
+          <option value="送出">送出</option>
+          <option value="收进">收进</option>
+        </select>
+        <button class="btn primary" id="btnAddFavor">＋ 记一笔</button>
+      </div>
+      <div id="favorFlow" class="panel"></div>
+      <div id="favorPersons" class="panel hidden"></div>
+    </section>
+
+    <!-- ================= 随手记 ================= -->
+    <section id="view-notes" class="view">
+      <div class="toolbar">
+        <input type="search" id="notesKw" class="grow" placeholder="搜索标题 / 内容">
+        <button class="btn primary" id="btnAddNote">＋ 新建笔记</button>
+      </div>
+      <div id="notesList" class="notes-grid"></div>
+    </section>
+  </main>
+</div>
+
+<footer class="foot">
+  <span>数据存储在本机，纯本地运行</span>
+</footer>
+
+<!-- 弹层 -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box" id="modalBox"></div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="static/app.js?v=1.2.7"></script>
+</body>
+</html>

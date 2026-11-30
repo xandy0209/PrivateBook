@@ -1,0 +1,20 @@
+{
+ ".url": {
+  "privatebook.main": {
+   "title": "私人手册",
+   "desc": "账号密码 · 人情账本 · 随手记",
+   "icon": "images/icon_{0}.png",
+   "type": "iframe",
+   "width": 1280,
+   "height": 900,
+   "url": "/app/privatebook/",
+   "allUsers": false,
+   "noDisplay": false,
+   "control": {
+    "showRoute": 1
+   },
+   "gatewaySocket": "privatebook.sock",
+   "gatewayPrefix": "/app/privatebook"
+  }
+ }
+}

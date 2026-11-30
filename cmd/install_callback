@@ -1,0 +1,76 @@
+#!/bin/bash
+# ---------------------------------------------------------------------------
+# install_callback —— 安装文件应用后执行：初始化数据目录 + 拉起服务
+#
+# 设计要点（沿用 FnStyle 验证过的结论）：
+#   1. 幂等：重复执行安全，不覆盖用户数据。
+#   2. 服务必须先于「应用中心解析 ui/config」拉起来 —— 否则 gatewaySocket
+#      指向的文件不存在会被整段静默丢弃，短地址 /app/privatebook 永远打不开。
+#   3. 桌面图标：装 fpk 不会自动写 trim_sac 两张表（2026-11-29 铁律 A），
+#      由服务端 desktop_entry 后台注册线程负责（等 appcenter 表写完后再注册）。
+# ---------------------------------------------------------------------------
+set -uo pipefail
+
+APP_NAME="privatebook"
+APP_ROOT="${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}"
+
+resolve_share_root() {
+    local p
+    for p in "/var/apps/${APP_NAME}/shares/${APP_NAME}" \
+             "/var/apps/${APP_NAME}/share/${APP_NAME}"; do
+        if [ -d "$p" ]; then printf '%s' "$p"; return 0; fi
+    done
+    if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+        p="${TRIM_DATA_SHARE_PATHS%%:*}"
+        if [ -n "$p" ]; then printf '%s' "$p"; return 0; fi
+    fi
+    printf '%s' "/vol1/@appshare/${APP_NAME}"
+}
+
+SHARE_ROOT="$(resolve_share_root)"
+DATA_DIR="${SHARE_ROOT}/deskdata"
+
+log() {
+    echo "[install_callback] $1"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}"
+    fi
+}
+
+# 数据目录：vault.enc（加密密码库）/ favor.json / notes.json / images/
+mkdir -p "${DATA_DIR}/images" 2>/dev/null || {
+    log "无法创建数据目录：${DATA_DIR}"
+    exit 1
+}
+
+# ---- 先停旧进程、清冷 socket，再拉起服务（与 FnStyle 同一血泪修复）----
+CMD_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "${CMD_DIR}/main" ]; then
+    bash "${CMD_DIR}/main" stop >/dev/null 2>&1 || true
+fi
+rm -f "${APP_ROOT}/privatebook.sock" 2>/dev/null || true
+
+if command -v python3 >/dev/null 2>&1 && [ -f "${APP_ROOT}/ui/privatebook_server.py" ]; then
+    bash "${CMD_DIR}/main" start >/dev/null 2>&1 || \
+        log "提示：服务未能自动启动，短地址可能不可用（长地址不受影响）"
+    if [ -S "${APP_ROOT}/privatebook.sock" ]; then
+        log "网关 socket 已就绪：${APP_ROOT}/privatebook.sock"
+    else
+        log "提示：网关 socket 未建立，短地址 /app/privatebook 可能不可用"
+    fi
+fi
+
+# 数据目录属主交给应用账号（config/privilege 里声明的 username）
+OWNER="${TRIM_USERNAME:-${TRIM_RUN_USERNAME:-root}}"
+GROUP="${TRIM_GROUPNAME:-${TRIM_RUN_GROUPNAME:-root}}"
+if [ -n "$OWNER" ]; then
+    chown -R "${OWNER}:${GROUP}" "${DATA_DIR}" 2>/dev/null || true
+fi
+
+log "数据目录就绪：${DATA_DIR}"
+
+if ! command -v python3 >/dev/null 2>&1; then
+    log "提示：未检测到 python3 —— 本应用无法运行（需要 python3 标准库）"
+fi
+
+exit 0
