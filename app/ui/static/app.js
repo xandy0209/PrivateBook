@@ -277,13 +277,36 @@
     api("GET", "api/vault/status").then(function (r) {
       if (!r.initialized) { setToken(""); vaultShow("setup"); }
       else if (!r.unlocked) { setToken(""); vaultShow("lock"); }
-      else if (vaultToken) { vaultShow("main"); refreshEntries(); }
+      else if (vaultToken) { vaultShow("main"); refreshEntries(); autoCheckUpdate(); }
       else {
         // ★ 服务端已登录但本页无会话（另一窗口登录后刷新本页等）——
         // 停在登录视图等用户登录，绝不带空 token 进主界面。
         vaultShow("lock");
       }
     }).catch(function (e) { toast(e.message, true); });
+  }
+
+  // ---- 自动检查更新（v1.2.9）：进主界面静默查一次/页面会话，发现新版本
+  //      把顶栏版本徽标变成提示，点击直达设置弹层的更新入口。失败静默不打扰。 ----
+  var updAutoChecked = false;
+  function autoCheckUpdate() {
+    if (updAutoChecked || !vaultToken) return;
+    updAutoChecked = true;
+    api("GET", "api/update/check", null, { token: vaultToken })
+      .then(function (r) {
+        if (!r.hasUpdate) return;
+        var tag = $("#verTag");
+        if (!tag) return;
+        tag.textContent = "新版本 v" + r.latest + "，点击更新";
+        tag.style.cursor = "pointer";
+        tag.style.color = "#c0392b";
+        tag.onclick = function () {
+          if (!vaultToken) { toast("请先登录", true); return; }
+          api("GET", "api/settings").then(openSettingsModal)
+            .catch(function (e) { toast(e.message, true); });
+        };
+      })
+      .catch(function () { /* 离线/网络异常不打扰 */ });
   }
 
   $("#btnSetup").addEventListener("click", function () {
@@ -296,6 +319,7 @@
       setToken(r.token);
       vaultShow("main");
       refreshEntries();
+      autoCheckUpdate();
       toast("账号已创建");
       $("#setupUser").value = "";
       $("#setupPass1").value = $("#setupPass2").value = "";
@@ -311,6 +335,7 @@
       setToken(r.token);
       vaultShow("main");
       refreshEntries();
+      autoCheckUpdate();
       $("#unlockPass").value = "";
     }).catch(function (e) {
       toast(e.message, true);
