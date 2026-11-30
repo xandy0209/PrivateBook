@@ -23,13 +23,17 @@ body {
   font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   display: flex; flex-direction: column; min-height: 100%;
 }
-.wrap { max-width: 1080px; width: 100%; margin: 0 auto; padding: 20px 24px 12px; flex: 1; }
+.wrap { max-width: 1080px; width: 100%; margin: 0 auto; padding: 16px 24px 12px; flex: 1; }
 
-/* ---------- 顶栏 ---------- */
+/* ---------- 顶栏（v1.3.0：整幅横带，背景与内容区区分，分隔线拉通全窗） ---------- */
+.topbar-band {
+  background: #f8fafd;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
 .topbar {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; flex-wrap: wrap; padding-bottom: 14px;
-  border-bottom: 1px solid var(--line-soft);
+  gap: 16px; flex-wrap: wrap; padding: 14px 24px;
 }
 .brand { display: flex; align-items: center; gap: 12px; }
 .logo { width: 40px; height: 40px; border-radius: 10px; }

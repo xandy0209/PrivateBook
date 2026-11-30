@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.2.9"
+APP_VERSION = "1.3.0"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
