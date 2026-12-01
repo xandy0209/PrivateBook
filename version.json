@@ -1,7 +1,7 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "releaseDate": "2026-12-01",
-  "changelog": "新增自动备份——设置里可配置备份周期与备份位置，到点后台自动打包加密 zip 并保留最近 10 份轮换，支持立即备份。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.2/privatebook_1.4.2_all.fpk",
-  "sha256": "04c4e79b416f49a4eb42635da8f9cbcc547d440635902b1bfe29618885092f04"
+  "changelog": "修复自动备份「选择…」按钮无反应；设置弹窗排版修正——控件不再各占整行，同行居中、间距统一。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.3/privatebook_1.4.3_all.fpk",
+  "sha256": "9f828e564375849c4e3dfae030b4b12500f6bb5b4ecae802011f3825ba8427bc"
 }

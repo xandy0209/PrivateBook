@@ -250,7 +250,13 @@ table.flow td.note-td, table.flow th.note-td { white-space: normal; min-width: 1
 .set-label { font-size: 13px; font-weight: 600; margin-bottom: 6px; white-space: nowrap; }
 .set-path { font-size: 12px; margin-bottom: 10px; word-break: break-all; }
 .set-hint { font-size: 12px; color: var(--muted); margin: 8px 0 10px; }
-.set-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.set-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+/* v1.4.3：设置行内控件不再整行铺满——全局 input/select 是 width:100%，
+   在 flex 行里会把同行伙伴挤到下一行（下拉独占一行、按钮孤行）。 */
+.set-row .grow { flex: 1 1 220px; width: auto; min-width: 0; }
+.set-row select { width: auto; flex: 0 0 auto; }
+.set-row + .set-row, .set-row + .set-hint { margin-top: 8px; }
+.set-row .btn { flex: 0 0 auto; }
 /* ---------- 数据目录浏览器（v1.0.7） ---------- */
 .dir-browser {
   margin-top: 10px; border: 1px solid var(--line-soft); border-radius: 8px;

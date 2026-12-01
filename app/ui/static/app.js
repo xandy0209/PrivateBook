@@ -1093,6 +1093,7 @@
       });
     }
     mountDirBrowser("dd", "#setDataDir");
+    mountDirBrowser("ab", "#abDir");   // v1.4.3 修复：备份位置的目录选择漏绑事件
 
     // ---- 自动备份（v1.4.2）：周期 + 位置可配置，立即备份 / 到期后台跑 ----
     function abStatusText(c) {
