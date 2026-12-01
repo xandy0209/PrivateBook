@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -1451,7 +1451,12 @@ def _settings_datadir(_m, _path, _query, headers, body):
     except Exception as e:
         raise ApiError("目录不可写：%s" % e, 400)
     # 迁移：复制现有数据到新目录（旧目录原样保留，作为保底）
+    # v1.4.1 安全修正：目标目录已存在的同名文件【绝不覆盖、绝不动它】——
+    # 目标里的文件必然是用户更早的数据（可能是老库！），历史上 copy2 无条件
+    # 覆盖曾把老 vault.enc 抹成默认目录带来的空库（2026-12-01 老板数据事故
+    # 的直接成因之一）。迁移只补缺，不做替换。
     migrated = 0
+    skipped = []
     if os.path.isdir(cur):
         for name in os.listdir(cur):
             src = os.path.join(cur, name)
@@ -1459,9 +1464,12 @@ def _settings_datadir(_m, _path, _query, headers, body):
             if os.path.isdir(src):
                 if not os.path.isdir(dst):
                     shutil.copytree(src, dst)
+                    migrated += 1
+            elif os.path.exists(dst):
+                skipped.append(name)
             else:
                 shutil.copy2(src, dst)
-            migrated += 1
+                migrated += 1
     # 写配置（原子）→ 切换全局路径 → 清登录态（新目录里的库需重新登录）
     tmpc = DATADIR_CONF + ".tmp." + uuid.uuid4().hex[:8]
     with open(tmpc, "w", encoding="utf-8") as f:
@@ -1469,9 +1477,14 @@ def _settings_datadir(_m, _path, _query, headers, body):
     os.replace(tmpc, DATADIR_CONF)
     _apply_data_dir(new_real)
     vault_lock()
+    note = "已切换并迁移数据；原目录数据保留未动"
+    if skipped:
+        note += "；新目录已有 %d 个同名文件，为保护原有数据未覆盖：%s" % (
+            len(skipped), "、".join(skipped[:5]) + ("…" if len(skipped) > 5 else ""))
     return _json_bytes({"ok": True, "dataDir": DATA_DIR,
                         "migrated": migrated,
-                        "note": "已切换并迁移数据；原目录数据保留未动"})
+                        "skipped": skipped,
+                        "note": note})
 
 
 def _settings_browse(_m, _path, _query, headers, _body):

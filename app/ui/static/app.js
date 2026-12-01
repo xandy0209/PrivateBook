@@ -1079,7 +1079,10 @@
       if (!vaultToken) { toast("请先登录", true); return; }
       api("POST", "api/settings/datadir", { path: p }, { token: vaultToken })
         .then(function (r) {
-          toast("已切换：" + r.dataDir);
+          // v1.4.1：迁移不再覆盖新目录已有文件，有跳过时明确提示
+          toast(r.skipped && r.skipped.length
+            ? "已切换：" + r.dataDir + "（" + r.skipped.length + " 个原有文件未覆盖，已保护）"
+            : "已切换：" + r.dataDir);
           closeModal();
         })
         .catch(function (e) { toast(e.message, true); });

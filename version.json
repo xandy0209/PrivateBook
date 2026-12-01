@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0",
-  "releaseDate": "2026-11-30",
-  "changelog": "新增手动锁定——顶栏新增锁形按钮，暂时离开时一键锁定（作废全部会话并清内存密钥，所有窗口回到登录页，数据仍加密落盘不受影响）。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.0/privatebook_1.4.0_all.fpk",
-  "sha256": "44a237b588a8e36b8a9bef0daa3d2e9342a9ae4240c23bca85e3262fa780d8a2"
+  "version": "1.4.1",
+  "releaseDate": "2026-12-01",
+  "changelog": "安全修复——切换数据目录的自动迁移不再覆盖新目录里已有的同名文件（只补缺、绝不覆盖，跳过时明确提示受保护的文件）。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.1/privatebook_1.4.1_all.fpk",
+  "sha256": "1556b27896f05424d995cd8924a7f04e9444b6cc0978116b5007ff8826923f5b"
 }
