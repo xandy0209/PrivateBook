@@ -1,7 +1,7 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "releaseDate": "2026-12-01",
-  "changelog": "修复自动备份「选择…」按钮无反应；设置弹窗排版修正——控件不再各占整行，同行居中、间距统一。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.3/privatebook_1.4.3_all.fpk",
-  "sha256": "9f828e564375849c4e3dfae030b4b12500f6bb5b4ecae802011f3825ba8427bc"
+  "changelog": "设置弹窗间距修正——按钮行与上方输入行之间补齐间距，各设置块内行距统一。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.4/privatebook_1.4.4_all.fpk",
+  "sha256": "236c51372639937e144f2ee8dffde723f5623b3091a9875149d679340541cdb8"
 }
