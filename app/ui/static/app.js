@@ -984,12 +984,12 @@
       '<div class="set-path">当前：' + esc(s.dataDir) +
       (s.custom ? "（自定义）" : "（默认 data-share）") + "</div>" +
       '<div class="set-row"><input type="text" id="setDataDir" class="grow" placeholder="新目录绝对路径，如 /vol1/1000/PrivateBook">' +
-      '<button class="btn" id="btnBrowseDir">选择…</button></div>' +
-      '<div id="dirBrowser" class="dir-browser hidden">' +
-      '<div class="dir-crumbs" id="dirCrumbs"></div>' +
-      '<div class="dir-list" id="dirList"></div>' +
-      '<div class="set-row"><button class="btn sm" id="btnDirUp">← 返回上级</button>' +
-      '<button class="btn sm primary" id="btnDirPick">使用此目录</button></div>' +
+      '<button class="btn" id="ddBrowse">选择…</button></div>' +
+      '<div id="ddBox" class="dir-browser hidden">' +
+      '<div class="dir-crumbs" id="ddCrumbs"></div>' +
+      '<div class="dir-list" id="ddList"></div>' +
+      '<div class="set-row"><button class="btn sm" id="ddUp">← 返回上级</button>' +
+      '<button class="btn sm primary" id="ddPick">使用此目录</button></div>' +
       '</div>' +
       '<div class="set-hint">切换后现有数据复制到新目录（原目录原样保留）。数据在数据卷上，卸载重装、系统重装（保留数据卷）都不会丢。</div>' +
       '<button class="btn" id="btnSaveDataDir">切换并迁移</button>' +
@@ -1000,6 +1000,26 @@
       '<button class="btn" id="btnRestorePick">从备份恢复</button></div>' +
       '<input type="file" id="restoreFile" accept=".zip" class="hidden">' +
       '<div class="set-hint">全部数据（密码库 / 人情账本 / 随手记 / 图片）均以登录密码加密存储，备份文件同样加密，离开本机也无法被读取。恢复会覆盖当前数据，旧数据自动保留为 .bak 目录。</div>' +
+      "</div>" +
+      '<div class="set-block">' +
+      '<div class="set-label">自动备份</div>' +
+      '<div id="abStatus" class="set-path">当前：加载中…</div>' +
+      '<div class="set-row"><select id="abEnabled"><option value="0">停用</option>' +
+      '<option value="1">启用</option></select>' +
+      '<select id="abDays"><option value="1">每天</option>' +
+      '<option value="3">每 3 天</option><option value="7">每 7 天</option>' +
+      '<option value="14">每 14 天</option><option value="30">每 30 天</option></select></div>' +
+      '<div class="set-row"><input type="text" id="abDir" class="grow" placeholder="备份位置绝对路径，如 /vol2/1000/备份">' +
+      '<button class="btn" id="abBrowse">选择…</button></div>' +
+      '<div id="abBox" class="dir-browser hidden">' +
+      '<div class="dir-crumbs" id="abCrumbs"></div>' +
+      '<div class="dir-list" id="abList"></div>' +
+      '<div class="set-row"><button class="btn sm" id="abUp">← 返回上级</button>' +
+      '<button class="btn sm primary" id="abPick">使用此目录</button></div>' +
+      '</div>' +
+      '<div class="set-row"><button class="btn primary" id="abSave">保存设置</button>' +
+      '<button class="btn" id="abRun">立即备份</button></div>' +
+      '<div class="set-hint">到点后自动把全部数据打包为加密 zip 存到备份位置，保留最近 10 份自动轮换；运行中每半小时检查一次是否到期，应用重启也不会漏。备份文件与数据同样加密，离开本机无法读取。</div>' +
       "</div>" +
       '<div class="set-block">' +
       '<div class="set-label">账号</div>' +
@@ -1017,61 +1037,102 @@
     );
     bindModalClose();
     $("#btnAccount").addEventListener("click", openAccountModal);
-    // ---- 数据目录：点击选择（v1.0.7 目录浏览器） ----
-    var browseCwd = "";
-    function showBrowser(show) {
-      $("#dirBrowser").classList.toggle("hidden", !show);
-    }
-    function dirRowHtml(label, path, isUp) {
-      return '<div class="dir-row' + (isUp ? " dir-up" : "") + '" data-path="' +
-        esc(path) + '"><span class="dir-ico">' + (isUp ? "↩" : "📁") +
-        '</span><span class="dir-name">' + esc(label) + '</span></div>';
-    }
-    function renderDirs(r) {
-      browseCwd = r.cwd || "";
-      $("#dirCrumbs").textContent = r.volumes ? "请选择数据卷" : r.cwd;
-      var html = "";
-      if (r.parent !== null && r.parent !== undefined && !r.volumes) {
-        html += dirRowHtml("..（上级目录）", r.parent, true);
-      } else if (!r.volumes) {
-        html += dirRowHtml("..（返回数据卷列表）", "", true);
+    // ---- 目录浏览器（v1.4.2 工厂化：数据目录 / 自动备份位置两处复用） ----
+    function mountDirBrowser(p, inputId) {
+      var cwd = "";
+      function show(s) { $("#" + p + "Box").classList.toggle("hidden", !s); }
+      function rowHtml(label, path, isUp) {
+        return '<div class="dir-row' + (isUp ? " dir-up" : "") + '" data-path="' +
+          esc(path) + '"><span class="dir-ico">' + (isUp ? "↩" : "📁") +
+          '</span><span class="dir-name">' + esc(label) + '</span></div>';
       }
-      (r.dirs || []).forEach(function (d) {
-        html += dirRowHtml(d.name, d.path, false);
-      });
-      if (!(r.dirs || []).length) {
-        html += '<div class="dir-empty">（无子目录）</div>';
-      }
-      $("#dirList").innerHTML = html;
-      Array.prototype.forEach.call(
-        document.querySelectorAll("#dirList .dir-row"),
-        function (el) {
-          el.addEventListener("click", function () {
-            loadDirs(el.getAttribute("data-path"));
-          });
+      function render(r) {
+        cwd = r.cwd || "";
+        $("#" + p + "Crumbs").textContent = r.volumes ? "请选择数据卷" : r.cwd;
+        var html = "";
+        if (r.parent !== null && r.parent !== undefined && !r.volumes) {
+          html += rowHtml("..（上级目录）", r.parent, true);
+        } else if (!r.volumes) {
+          html += rowHtml("..（返回数据卷列表）", "", true);
+        }
+        (r.dirs || []).forEach(function (d) {
+          html += rowHtml(d.name, d.path, false);
         });
+        if (!(r.dirs || []).length) {
+          html += '<div class="dir-empty">（无子目录）</div>';
+        }
+        $("#" + p + "List").innerHTML = html;
+        Array.prototype.forEach.call(
+          document.querySelectorAll("#" + p + "List .dir-row"),
+          function (el) {
+            el.addEventListener("click", function () {
+              load(el.getAttribute("data-path"));
+            });
+          });
+      }
+      function load(path) {
+        var q = path ? "?path=" + encodeURIComponent(path) : "";
+        $("#" + p + "List").innerHTML = '<div class="dir-empty">加载中…</div>';
+        api("GET", "api/browse" + q, null, { token: vaultToken })
+          .then(render)
+          .catch(function (e) { toast(e.message, true); show(false); });
+      }
+      $("#" + p + "Browse").addEventListener("click", function () {
+        if (!vaultToken) { toast("请先登录", true); return; }
+        show(true);
+        load("");
+      });
+      $("#" + p + "Up").addEventListener("click", function () {
+        if (!cwd) { toast("已在最上层", true); return; }
+        load(cwd.replace(/\/+$/, "").replace(/\/[^\/]*$/, "") || "");
+      });
+      $("#" + p + "Pick").addEventListener("click", function () {
+        if (!cwd) { toast("请先进入一个数据卷", true); return; }
+        $(inputId).value = cwd;
+        show(false);
+      });
     }
-    function loadDirs(p) {
-      var q = p ? "?path=" + encodeURIComponent(p) : "";
-      $("#dirList").innerHTML = '<div class="dir-empty">加载中…</div>';
-      api("GET", "api/browse" + q, null, { token: vaultToken })
-        .then(renderDirs)
-        .catch(function (e) { toast(e.message, true); showBrowser(false); });
+    mountDirBrowser("dd", "#setDataDir");
+
+    // ---- 自动备份（v1.4.2）：周期 + 位置可配置，立即备份 / 到期后台跑 ----
+    function abStatusText(c) {
+      var st = "当前：" + (c.enabled ? "已启用（每 " + c.days + " 天）" : "未启用");
+      if (c.lastResult) {
+        var seg = c.lastResult.split("|");
+        st += "；上次：" + (seg[0] === "ok" ? "✓ " : "✗ ") + seg.slice(1).join("｜");
+      } else {
+        st += "；上次：无记录";
+      }
+      return st;
     }
-    $("#btnBrowseDir").addEventListener("click", function () {
-      if (!vaultToken) { toast("请先登录", true); return; }
-      showBrowser(true);
-      loadDirs("");
+    api("GET", "api/autobackup").then(function (c) {
+      $("#abEnabled").value = c.enabled ? "1" : "0";
+      $("#abDays").value = String(c.days || 1);
+      if (c.dir) { $("#abDir").value = c.dir; }
+      $("#abStatus").textContent = abStatusText(c);
+    }).catch(function () {
+      $("#abStatus").textContent = "当前：状态读取失败";
     });
-    $("#btnDirUp").addEventListener("click", function () {
-      if (!browseCwd) { toast("已在最上层", true); return; }
-      var par = browseCwd.replace(/\/+$/, "").replace(/\/[^\/]*$/, "");
-      loadDirs(par || "");
+    $("#abSave").addEventListener("click", function () {
+      api("POST", "api/autobackup", {
+        enabled: $("#abEnabled").value === "1",
+        days: parseInt($("#abDays").value, 10),
+        dir: $("#abDir").value.trim()
+      }).then(function (r) {
+        toast("自动备份设置已保存");
+        $("#abStatus").textContent = abStatusText(r.config);
+      }).catch(function (e) { toast(e.message, true); });
     });
-    $("#btnDirPick").addEventListener("click", function () {
-      if (!browseCwd) { toast("请先进入一个数据卷", true); return; }
-      $("#setDataDir").value = browseCwd;
-      showBrowser(false);
+    $("#abRun").addEventListener("click", function () {
+      var btn = $("#abRun");
+      btn.disabled = true;
+      api("POST", "api/autobackup/run").then(function (r) {
+        toast("备份完成：" + r.file);
+        return api("GET", "api/autobackup").then(function (c) {
+          $("#abStatus").textContent = abStatusText(c);
+        });
+      }).catch(function (e) { toast(e.message, true); })
+        .then(function () { btn.disabled = false; });
     });
     $("#btnSaveDataDir").addEventListener("click", function () {
       var p = $("#setDataDir").value.trim();

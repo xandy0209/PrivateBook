@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -1538,8 +1538,8 @@ def _settings_browse(_m, _path, _query, headers, _body):
 # 备份导出 / 恢复导入（v1.0.2；zip 纯标准库）
 # ============================================================
 
-def _backup_export(_m, _path, _query, headers, _body):
-    _vault_require_token(headers, _query)          # 备份是敏感操作，需登录态
+def _build_backup_zip_bytes():
+    """构建备份 zip 的字节内容（手动导出与自动备份共用）。"""
     real = os.path.realpath(DATA_DIR)
     if not os.path.isdir(real):
         raise ApiError("数据目录不存在，没有可备份的内容", 400)
@@ -1555,8 +1555,13 @@ def _backup_export(_m, _path, _query, headers, _body):
                 fp = os.path.join(root, fn)
                 arc = os.path.relpath(fp, real)
                 zf.write(fp, arc)
+    return buf.getvalue()
+
+
+def _backup_export(_m, _path, _query, headers, _body):
+    _vault_require_token(headers, _query)          # 备份是敏感操作，需登录态
+    body = _build_backup_zip_bytes()
     name = "privatebook-backup-%s.zip" % time.strftime("%Y%m%d-%H%M%S")
-    body = buf.getvalue()
     return 200, {
         "Content-Type": "application/zip",
         "Content-Disposition": 'attachment; filename="%s"' % name,
@@ -1620,6 +1625,180 @@ def _restore(_m, _path, _query, headers, body_bytes, content_type=""):
                         "restored": counts, "bakDir": real + ".bak-" + stamp})
 
 
+# ============================================================
+# 自动备份（v1.4.2）：可配置周期 + 备份位置，到点后台自动执行
+# 配置文件 autobackup.conf 与 datadir.conf 同目录（不随数据目录走，
+# 理由同 datadir.conf：切目录后配置不能跟着数据走，否则找不到备份位置）。
+# ============================================================
+
+AUTOBACKUP_CONF = os.path.join(
+    os.path.dirname(os.path.realpath(DATADIR_CONF)), "autobackup.conf")
+
+_BACKUP_NAME_PREFIX = "privatebook-backup-"
+
+
+def _autobackup_conf_read():
+    cfg = {"enabled": False, "days": 1, "dir": "", "keep": 10,
+           "lastRun": 0, "lastResult": ""}
+    try:
+        with open(AUTOBACKUP_CONF, "r", encoding="utf-8") as f:
+            cfg.update(json.loads(f.read()))
+    except Exception:
+        pass
+    return cfg
+
+
+def _autobackup_conf_write(cfg):
+    tmpc = AUTOBACKUP_CONF + ".tmp." + uuid.uuid4().hex[:8]
+    with open(tmpc, "w", encoding="utf-8") as f:
+        f.write(json.dumps(cfg, ensure_ascii=False))
+    os.replace(tmpc, AUTOBACKUP_CONF)
+
+
+def _autobackup_validate_dir(new, loose=False):
+    """备份位置校验：绝对路径、数据卷内、可写；绝不指向数据目录里面
+    （备份 zip 落在数据目录里会被下次备份连同打包，滚雪球）。"""
+    if not new or not os.path.isabs(new):
+        raise ApiError("请填写备份位置的绝对路径（以 / 开头）", 400)
+    real = os.path.realpath(new)
+    if not loose:
+        if not real.startswith("/vol"):
+            raise ApiError("备份位置请选择 /vol 开头的数据卷路径", 400)
+        if real in ("/vol1", "/vol2", "/vol3", "/vol4") or len(real) < 8:
+            raise ApiError("备份位置不能是卷根目录", 400)
+    data_real = os.path.realpath(DATA_DIR)
+    if real == data_real or real.startswith(data_real + os.sep) \
+            or data_real.startswith(real + os.sep):
+        raise ApiError("备份位置不能是数据目录本身或其内部/上级目录", 400)
+    try:
+        os.makedirs(real, exist_ok=True)
+        probe = os.path.join(real, ".pb-write-test")
+        with open(probe, "w") as f:
+            f.write("ok")
+        os.remove(probe)
+    except Exception as e:
+        raise ApiError("备份位置不可写：%s" % e, 400)
+    return real
+
+
+def _backup_to_dir(real_dir, keep=10):
+    """把备份 zip 写入 real_dir 并轮换，返回备份文件名。
+    注意：写盘压缩包 / 数据在盘上加密，失败不触碰任何现有数据文件。"""
+    body = _build_backup_zip_bytes()
+    name = _BACKUP_NAME_PREFIX + time.strftime("%Y%m%d-%H%M%S") + ".zip"
+    fp = os.path.join(real_dir, name)
+    tmp = fp + ".tmp." + uuid.uuid4().hex[:8]
+    with open(tmp, "wb") as f:
+        f.write(body)
+    os.replace(tmp, fp)
+    # 轮换：按文件名排序（时间戳命名天然有序），保留最近 keep 份
+    try:
+        zips = sorted(fn for fn in os.listdir(real_dir)
+                      if fn.startswith(_BACKUP_NAME_PREFIX)
+                      and fn.endswith(".zip"))
+        for old in zips[:-keep] if keep > 0 else []:
+            try:
+                os.remove(os.path.join(real_dir, old))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return name
+
+
+def _autobackup_maybe_run():
+    """到期检查 + 执行；任何失败只记进 lastResult，不打扰运行中的服务。"""
+    cfg = _autobackup_conf_read()
+    if not cfg.get("enabled") or not cfg.get("dir"):
+        return
+    days = max(1, int(cfg.get("days") or 1))
+    if time.time() - float(cfg.get("lastRun") or 0) < days * 86400:
+        return
+    try:
+        name = _backup_to_dir(os.path.realpath(cfg["dir"]),
+                              keep=int(cfg.get("keep") or 10))
+        cfg["lastRun"] = time.time()
+        cfg["lastResult"] = "ok|%s|%s" % (
+            time.strftime("%Y-%m-%d %H:%M"), name)
+    except Exception as e:
+        cfg["lastRun"] = time.time()   # 失败也计一次，避免每 30 分钟反复重试刷盘
+        cfg["lastResult"] = "fail|%s|%s" % (
+            time.strftime("%Y-%m-%d %H:%M"), str(e)[:120])
+    try:
+        _autobackup_conf_write(cfg)
+    except Exception:
+        pass
+
+
+def _autobackup_loop():
+    """后台守护线程：每 30 分钟检查一次是否到期（应用常驻，覆盖长期运行场景；
+    服务重启后线程随模块加载重建，重启也不会漏掉到期的备份）。"""
+    while True:
+        time.sleep(1800)
+        try:
+            _autobackup_maybe_run()
+        except Exception:
+            pass
+
+
+threading.Thread(target=_autobackup_loop, daemon=True).start()
+
+
+def _autobackup_get(_m, _path, _query, headers, _body):
+    _vault_require_token(headers, _query)
+    cfg = _autobackup_conf_read()
+    return _json_bytes({
+        "enabled": bool(cfg.get("enabled")),
+        "days": cfg.get("days") or 1,
+        "dir": cfg.get("dir") or "",
+        "keep": cfg.get("keep") or 10,
+        "lastRun": float(cfg.get("lastRun") or 0),
+        "lastResult": cfg.get("lastResult") or "",
+        "confFile": AUTOBACKUP_CONF,
+    })
+
+
+def _autobackup_save(_m, _path, _query, headers, body):
+    _vault_require_token(headers, _query)
+    cfg = _autobackup_conf_read()
+    enabled = bool((body or {}).get("enabled"))
+    days = body.get("days", cfg.get("days") or 1)
+    try:
+        days = max(1, min(365, int(days)))
+    except (TypeError, ValueError):
+        raise ApiError("备份周期不合法（1~365 天）", 400)
+    keep = body.get("keep", cfg.get("keep") or 10)
+    try:
+        keep = max(1, min(100, int(keep)))
+    except (TypeError, ValueError):
+        keep = 10
+    new_dir = ((body or {}).get("dir") or "").strip().rstrip("/") \
+        if (body or {}).get("dir") is not None else cfg.get("dir") or ""
+    loose = bool(os.environ.get("PB_DATA_DIR"))
+    real_dir = _autobackup_validate_dir(new_dir, loose=loose) \
+        if (enabled or new_dir) else ""
+    cfg.update({"enabled": enabled, "days": days, "keep": keep,
+                "dir": real_dir or new_dir})
+    _autobackup_conf_write(cfg)
+    return _json_bytes({"ok": True, "config": {
+        "enabled": cfg["enabled"], "days": cfg["days"],
+        "dir": cfg["dir"], "keep": cfg["keep"]}})
+
+
+def _autobackup_run(_m, _path, _query, headers, _body):
+    _vault_require_token(headers, _query)
+    cfg = _autobackup_conf_read()
+    if not cfg.get("dir"):
+        raise ApiError("请先在设置里配置备份位置", 400)
+    real_dir = _autobackup_validate_dir(cfg["dir"],
+                                        loose=bool(os.environ.get("PB_DATA_DIR")))
+    name = _backup_to_dir(real_dir, keep=int(cfg.get("keep") or 10))
+    cfg["lastRun"] = time.time()
+    cfg["lastResult"] = "ok:%s %s" % (time.strftime("%Y-%m-%d %H:%M"), name)
+    _autobackup_conf_write(cfg)
+    return _json_bytes({"ok": True, "file": name, "dir": real_dir})
+
+
 _ROUTES = {
     ("GET", "/api/info"): lambda m, p, q, h, b: _json_bytes({
         "name": APP_NAME, "title": APP_TITLE, "version": APP_VERSION}),
@@ -1653,6 +1832,9 @@ _ROUTES = {
     ("POST", "/api/settings/datadir"): _settings_datadir,
     ("GET", "/api/browse"): _settings_browse,
     ("GET", "/api/backup"): _backup_export,
+    ("GET", "/api/autobackup"): _autobackup_get,
+    ("POST", "/api/autobackup"): _autobackup_save,
+    ("POST", "/api/autobackup/run"): _autobackup_run,
     ("POST", "/api/restore"): _restore,
 
     # ---- 自动更新（v1.2.8）----
