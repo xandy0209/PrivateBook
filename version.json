@@ -1,7 +1,7 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "releaseDate": "2026-12-01",
-  "changelog": "安全修复——切换数据目录的自动迁移不再覆盖新目录里已有的同名文件（只补缺、绝不覆盖，跳过时明确提示受保护的文件）。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.1/privatebook_1.4.1_all.fpk",
-  "sha256": "1556b27896f05424d995cd8924a7f04e9444b6cc0978116b5007ff8826923f5b"
+  "changelog": "新增自动备份——设置里可配置备份周期与备份位置，到点后台自动打包加密 zip 并保留最近 10 份轮换，支持立即备份。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.2/privatebook_1.4.2_all.fpk",
+  "sha256": "04c4e79b416f49a4eb42635da8f9cbcc547d440635902b1bfe29618885092f04"
 }
