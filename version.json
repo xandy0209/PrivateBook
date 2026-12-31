@@ -1,7 +1,7 @@
 {
-  "version": "1.4.5",
+  "version": "1.5.0",
   "releaseDate": "2026-12-31",
-  "changelog": "修复「立即备份」成功后状态误显示为 ✗；自动备份补漏——启动即检查到期、打开设置也触发检查。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.5/privatebook_1.4.5_all.fpk",
-  "sha256": "1831476f2bc3fb24958d2a49ab72d79ddf78e40f128cdac3d75c13812e5b885e"
+  "changelog": "密码库新增附件上传——任意文件类型，单个 ≤50MB、每条记录最多 20 个，加密落盘；下载强制为附件（不内联渲染），改密码时同步重封。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.5.0/privatebook_1.5.0_all.fpk",
+  "sha256": "a11a3f06ea8d41c607ec2e0f58b971f81e5421f4b9856c4cbb77a5970a475246"
 }

@@ -214,6 +214,34 @@ table.flow td.note-td, table.flow th.note-td { white-space: normal; min-width: 1
   display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .upload-hint { font-size: 12px; color: var(--muted); }
+
+/* ---------- 密码库附件（v1.5.0） ---------- */
+.file-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.file-empty { font-size: 12px; color: var(--muted); padding: 4px 0; }
+.file-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border: 1px solid var(--line-soft); border-radius: 8px;
+  background: var(--panel);
+}
+.file-name {
+  flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--accent);
+  text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.file-name:hover { text-decoration: underline; }
+.file-size { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+.file-del {
+  flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: none;
+  background: transparent; color: var(--muted); font-size: 16px; line-height: 1;
+  border-radius: 50%; cursor: pointer;
+}
+.file-del:hover { background: var(--danger); color: #fff; }
+.e-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.e-file {
+  font-size: 12px; color: var(--accent); text-decoration: none;
+  padding: 3px 8px; border: 1px solid var(--line-soft); border-radius: 6px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.e-file:hover { background: var(--line-soft); }
 .up-ing { color: var(--accent); }
 
 /* ---------- Toast / 底栏 ---------- */

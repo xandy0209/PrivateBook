@@ -416,6 +416,7 @@
 
   function entryModal(entry) {
     var e = entry || {};
+    var files = (e.files || []).slice();
     openModal(
       '<h2>' + (entry ? "编辑记录" : "新增记录") + '</h2><div class="form">' +
       '<label>标题 *</label><input id="fTitle" value="' + esc(e.title || "") + '" placeholder="如：NAS 管理台">' +
@@ -423,15 +424,90 @@
       '<label>用户名 / 账号</label><input id="fUser" value="' + esc(e.username || "") + '">' +
       '<label>密码</label><input id="fPass" value="' + esc(e.password || "") + '">' +
       '<label>备注</label><textarea id="fNote" style="min-height:64px">' + esc(e.note || "") + '</textarea>' +
+      // v1.5.0 附件：任意类型，加密存储，下载强制附件（不内联渲染）
+      '<label>附件</label>' +
+      '<div class="file-list" id="fFiles"></div>' +
+      '<input type="file" id="fFile" multiple class="hidden">' +
+      '<div><button class="btn sm" id="fAddFile">＋ 添加附件</button> ' +
+      '<span class="upload-hint" id="fFileHint">任意格式，单个 ≤50MB，最多 20 个；加密存储</span></div>' +
       '<div class="modal-foot">' +
       '<button class="btn" data-close="1">取消</button>' +
       '<button class="btn primary" id="btnEntrySave">保存</button></div></div>'
     );
+
+    function fmtSize(n) {
+      n = +n || 0;
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      return (n / 1048576).toFixed(1) + " MB";
+    }
+    function renderFiles() {
+      $("#fFiles").innerHTML = files.length
+        ? files.map(function (f, i) {
+            var url = "api/file/" + encodeURIComponent(f.id) +
+              "?name=" + encodeURIComponent(f.name || "");
+            return '<div class="file-item">' +
+              '<a class="file-name" href="' + url + '" download title="点击下载">' +
+              esc(f.name || "未命名文件") + '</a>' +
+              '<span class="file-size">' + fmtSize(f.size) + '</span>' +
+              '<button type="button" class="file-del" data-i="' + i +
+              '" aria-label="移除" title="移除">×</button></div>';
+          }).join("")
+        : '<div class="file-empty">暂无附件</div>';
+    }
+    renderFiles();
+
+    $("#fFiles").addEventListener("click", function (ev) {
+      var d = ev.target.closest(".file-del");
+      if (!d) return;
+      files.splice(+d.dataset.i, 1);
+      renderFiles();
+    });
+
+    $("#fAddFile").addEventListener("click", function () { $("#fFile").click(); });
+
+    $("#fFile").addEventListener("change", function () {
+      var list = Array.prototype.slice.call(this.files || []);
+      this.value = "";
+      if (!list.length) return;
+      if (files.length + list.length > 20) {
+        toast("最多 20 个附件", true);
+        return;
+      }
+      var hint = $("#fFileHint");
+      list.forEach(function (f) {
+        if (f.size > 50 * 1024 * 1024) {
+          toast("超过 50MB：" + f.name, true);
+          return;
+        }
+        var fd = new FormData();
+        fd.append("file", f);
+        var ctrl = new AbortController();
+        var timer = setTimeout(function () { ctrl.abort(); }, 60000);
+        hint.textContent = "上传中… " + f.name;
+        fetch("api/file/upload", { method: "POST", body: fd, signal: ctrl.signal })
+          .then(function (res) { return res.json(); })
+          .then(function (r) {
+            if (r.error) throw new Error(r.error);
+            (r.files || []).forEach(function (f2) { files.push(f2); });
+            renderFiles();
+          })
+          .catch(function (err) {
+            toast(err.name === "AbortError" ? "上传超时：" + f.name
+              : (err.message || "上传失败"), true);
+          })
+          .finally(function () {
+            clearTimeout(timer);
+            hint.textContent = "任意格式，单个 ≤50MB，最多 20 个；加密存储";
+          });
+      });
+    });
+
     $("#btnEntrySave").addEventListener("click", function () {
       var body = {
         title: $("#fTitle").value, url: $("#fUrl").value,
         username: $("#fUser").value, password: $("#fPass").value,
-        note: $("#fNote").value
+        note: $("#fNote").value, files: files
       };
       var p = entry
         ? api("POST", "api/vault/entries/" + entry.id, body, { token: vaultToken })
@@ -591,6 +667,13 @@
           '<span class="e-value"><a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.url) + '</a></span>' +
           '<button class="ico-btn" data-act="copy-url">复制</button></div>' : "") +
         (e.note ? '<div class="e-note">' + esc(e.note) + '</div>' : "") +
+        // v1.5.0：有附件的记录显示数量标记
+        ((e.files || []).length ? '<div class="e-files">' +
+          (e.files || []).map(function (f) {
+            return '<a class="e-file" href="api/file/' + encodeURIComponent(f.id) +
+              '?name=' + encodeURIComponent(f.name || "") + '" download title="下载 ' +
+              esc(f.name || "") + '">📎 ' + esc(f.name || "未命名文件") + '</a>';
+          }).join("") + '</div>' : "") +
         '<div class="e-foot">' +
         '<button class="ico-btn" data-act="copy-user">复制账号</button>' +
         '<button class="ico-btn" data-act="edit">编辑</button>' +

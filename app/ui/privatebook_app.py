@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.5.0"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -91,12 +91,13 @@ ACCOUNT_FILE = os.path.join(DATA_DIR, "account.json")
 FAVOR_FILE = os.path.join(DATA_DIR, "favor.json")
 NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
 UPDATE_DIR = os.path.join(DATA_DIR, "update")
+FILES_DIR = os.path.join(DATA_DIR, "files")     # v1.5.0 密码库附件
 
 
 def _apply_data_dir(new_dir):
     """切换数据目录：同步更新全部派生路径（模块级全局）。"""
     global DATA_DIR, IMAGES_DIR, VAULT_FILE, ACCOUNT_FILE, FAVOR_FILE, NOTES_FILE
-    global UPDATE_DIR
+    global UPDATE_DIR, FILES_DIR
     DATA_DIR = os.path.realpath(new_dir)
     IMAGES_DIR = os.path.join(DATA_DIR, "images")
     VAULT_FILE = os.path.join(DATA_DIR, "vault.enc")
@@ -104,11 +105,14 @@ def _apply_data_dir(new_dir):
     FAVOR_FILE = os.path.join(DATA_DIR, "favor.json")
     NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
     UPDATE_DIR = os.path.join(DATA_DIR, "update")
+    FILES_DIR = os.path.join(DATA_DIR, "files")
 
 # ----------------------------- 通用工具 -----------------------------
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024          # 单张图片上限 10MB
 ALLOWED_IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "webp"}
+MAX_FILE_BYTES = 50 * 1024 * 1024           # v1.5.0 单个附件上限 50MB
+MAX_FILES_PER_ENTRY = 20                    # v1.5.0 单条记录最多 20 个附件
 
 
 class ApiError(Exception):
@@ -366,6 +370,12 @@ def _reseal_secure_storage(old_enc, old_mac, new_enc, new_mac):
     if os.path.isdir(IMAGES_DIR):
         for name in os.listdir(IMAGES_DIR):
             reseal_file(os.path.join(IMAGES_DIR, name))
+    # v1.5.0：附件目录也必须重封，漏了改密后附件全部解不开
+    if os.path.isdir(FILES_DIR):
+        for name in os.listdir(FILES_DIR):
+            fp = os.path.join(FILES_DIR, name)
+            if os.path.isfile(fp):
+                reseal_file(fp)
 
 
 # ---- 密码库运行态（内存；单用户 NAS 场景）----
@@ -614,7 +624,32 @@ def _clean_entry_form(body):
         "username": ((body or {}).get("username") or "").strip(),
         "password": (body or {}).get("password") or "",
         "note": ((body or {}).get("note") or "").strip(),
+        "files": _clean_files_field(body),
     }
+
+
+def _clean_files_field(body):
+    """v1.5.0 附件列表清洗：只接受本页刚上传的附件元数据（id/name/size），
+    数量与名字长度都有硬上限；原始文件名里的危险字符全部剥掉。"""
+    raw = (body or {}).get("files")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for it in raw:
+        if not isinstance(it, dict):
+            continue
+        fid = str(it.get("id") or "").strip()
+        if not fid or not _FILE_ID_RE.match(fid):
+            continue
+        name = _safe_display_name(it.get("name") or "")
+        try:
+            size = max(0, int(it.get("size") or 0))
+        except (TypeError, ValueError):
+            size = 0
+        out.append({"id": fid, "name": name, "size": size})
+        if len(out) >= MAX_FILES_PER_ENTRY:
+            break
+    return out
 
 
 def _vault_entry_add(_m, _path, _query, headers, body):
@@ -643,11 +678,12 @@ def _vault_entry_update(_m, path, _query, headers, body):
 def _vault_entry_delete(_m, path, _query, headers, _body):
     _vault_require_token(headers, _query)
     eid = path.rsplit("/", 1)[-1]
-    before = len(_vault["entries"])
-    _vault["entries"] = [e for e in _vault["entries"] if e.get("id") != eid]
-    if len(_vault["entries"]) == before:
+    removed = [e for e in _vault["entries"] if e.get("id") == eid]
+    if not removed:
         raise ApiError("记录不存在", 404)
+    _vault["entries"] = [e for e in _vault["entries"] if e.get("id") != eid]
     _vault_save()
+    _files_gc(removed)          # v1.5.0：独占附件一并清理
     return _json_bytes({"ok": True})
 
 
@@ -657,13 +693,13 @@ def _vault_entry_delete_many(_m, _path, _query, headers, body):
     ids = {str(i) for i in ((body or {}).get("ids") or []) if i}
     if not ids:
         raise ApiError("未选择任何记录", 400)
-    before = len(_vault["entries"])
-    _vault["entries"] = [e for e in _vault["entries"] if e.get("id") not in ids]
-    removed = before - len(_vault["entries"])
+    removed = [e for e in _vault["entries"] if e.get("id") in ids]
     if not removed:
         raise ApiError("所选记录不存在", 404)
+    _vault["entries"] = [e for e in _vault["entries"] if e.get("id") not in ids]
     _vault_save()
-    return _json_bytes({"ok": True, "removed": removed})
+    _files_gc(removed)          # v1.5.0：独占附件一并清理
+    return _json_bytes({"ok": True, "removed": len(removed)})
 
 
 def _vault_password_change(_m, _path, _query, headers, body):
@@ -1055,9 +1091,18 @@ def _parse_multipart(body, content_type):
         disp = headers.get("content-disposition", "")
         name_m = re.search(r'name="([^"]*)"', disp)
         file_m = re.search(r'filename="([^"]*)"', disp)
+        # v1.5.0 修复：filename 的头部值是 latin-1 解出来的，真实字节是 UTF-8
+        # （浏览器直接发 UTF-8，不做 RFC5987 编码）⇒ 中文文件名乱码。
+        # 图片上传只取扩展名所以历史上没暴露，附件要用原名才炸出来。
+        # 这里按 UTF-8 还原，失败回退 latin-1（兼容老客户端/异常字节）。
+        fname_raw = file_m.group(1) if file_m else ""
+        try:
+            fname = fname_raw.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            fname = fname_raw
         parts.append({
             "name": name_m.group(1) if name_m else "",
-            "filename": file_m.group(1) if file_m else "",
+            "filename": fname,
             "data": payload,
         })
     return parts
@@ -1088,6 +1133,96 @@ def _upload(_m, _path, _query, headers, body_bytes, content_type=""):
     if not saved:
         raise ApiError("没有可保存的图片文件", 400)
     return _json_bytes({"ok": True, "files": saved})
+
+
+# ============================================================
+# 密码库附件（v1.5.0）：任意文件类型，PBSV1 加密落盘
+# 存 files/ 目录，与随手记图片 images/ 分开 —— 引用计数互不干扰。
+# ⚠️ 下载一律 Content-Disposition: attachment + 禁 MIME 嗅探：
+#    附件可以是 .html/.svg 这类会执行脚本的类型，内联渲染等于把密码库
+#    变成 XSS 入口（同源脚本可读 token 与明文密码）。
+# ============================================================
+
+_FILE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _safe_display_name(name):
+    """原始文件名清洗：只留文件名本身（去路径），剥掉控制字符与引号，
+    长度截 120。落盘用的是随机 id，原始名只作展示，不参与路径拼接。"""
+    n = os.path.basename(str(name or "").replace("\\", "/")).strip()
+    n = "".join(ch for ch in n if ch.isprintable() and ch not in '"\\<>')
+    return n[:120] or "未命名文件"
+
+
+def _file_upload(_m, _path, _query, headers, body_bytes, content_type=""):
+    _vault_require_token(headers, _query)   # 登录墙
+    parts = _parse_multipart(body_bytes, content_type)
+    os.makedirs(FILES_DIR, exist_ok=True)
+    saved = []
+    for p in parts:
+        if p["name"] != "file" or not p["filename"]:
+            continue
+        if not p["data"]:
+            continue
+        if len(p["data"]) > MAX_FILE_BYTES:
+            raise ApiError("附件超过 50MB 上限：%s" % p["filename"], 413)
+        fid = uuid.uuid4().hex            # 32 位十六进制，落盘名与展示名解耦
+        _write_bytes_atomic(os.path.join(FILES_DIR, fid),
+                            secure_encrypt_bytes(p["data"]))
+        saved.append({"id": fid,
+                      "name": _safe_display_name(p["filename"]),
+                      "size": len(p["data"])})
+    if not saved:
+        raise ApiError("没有可保存的附件", 400)
+    return _json_bytes({"ok": True, "files": saved})
+
+
+def _file_serve(_m, path, _query, headers, _body):
+    """下载附件：强制 attachment，绝不内联渲染。"""
+    _vault_require_token(headers, _query)   # 登录墙
+    fid = path.rsplit("/", 1)[-1]
+    if not _FILE_ID_RE.match(fid):
+        raise ApiError("无效附件编号", 400)
+    fp = os.path.join(FILES_DIR, fid)
+    if not os.path.isfile(fp):
+        raise ApiError("附件不存在", 404)
+    # 展示名从查询参数取（前端 encodeURIComponent 传），仅用于下载文件名
+    name = _safe_display_name(_query.get("name") or "attachment")
+    with open(fp, "rb") as f:
+        data = f.read()
+    plain = secure_decrypt_bytes(data)
+    if plain is not None:
+        data = plain
+    # RFC 5987 编码（中文名不炸）+ attachment 强制下载 + nosniff 禁嗅探
+    from urllib.parse import quote as _q
+    return 200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": "attachment; filename=\"attachment\"; "
+                               "filename*=UTF-8''%s" % _q(name, safe=""),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    }, data
+
+
+def _files_gc(removed_entries):
+    """清理被删记录独占的附件：全库扫引用，只删没人再引用的。
+    失败静默（残留文件不致命，下次删除会再试）。"""
+    used = set()
+    for e in _vault["entries"]:
+        for f in (e.get("files") or []):
+            if isinstance(f, dict) and f.get("id"):
+                used.add(f["id"])
+    for e in removed_entries:
+        for f in (e.get("files") or []):
+            fid = f.get("id") if isinstance(f, dict) else None
+            if not fid or fid in used or not _FILE_ID_RE.match(str(fid)):
+                continue
+            try:
+                p = os.path.join(FILES_DIR, str(fid))
+                if os.path.isfile(p):
+                    os.remove(p)
+            except Exception:
+                pass
 
 
 # ============================================================
@@ -1892,6 +2027,8 @@ def _dispatch_dynamic(method, path, query, headers, body, content_type):
         return _notes_get(method, path, query, headers, body)
     if method == "GET" and path.startswith("/api/image/"):
         return _image_serve(method, path, query, headers, body)
+    if method == "GET" and path.startswith("/api/file/"):     # v1.5.0 附件下载
+        return _file_serve(method, path, query, headers, body)
     if method == "POST" and path.startswith("/api/notes/"):
         tail = path[len("/api/notes/"):]
         if tail.endswith("/delete"):
@@ -1938,6 +2075,10 @@ def _handle_inner(method, path, query, headers, body, content_type):
             return _upload(method, path, query, headers,
                            body if isinstance(body, bytes) else b"",
                            content_type)
+        if path == "/api/file/upload":                        # v1.5.0 附件上传
+            return _file_upload(method, path, query, headers,
+                                body if isinstance(body, bytes) else b"",
+                                content_type)
         if path == "/api/restore":
             return _restore(method, path, query, headers,
                             body if isinstance(body, bytes) else b"",
