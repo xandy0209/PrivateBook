@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -1731,21 +1731,49 @@ def _autobackup_maybe_run():
 
 
 def _autobackup_loop():
-    """后台守护线程：每 30 分钟检查一次是否到期（应用常驻，覆盖长期运行场景；
-    服务重启后线程随模块加载重建，重启也不会漏掉到期的备份）。"""
+    """后台守护线程：启动时立即检查一次到期（v1.4.5 补漏——原来先睡 30 分钟
+    才首次检查 ⇒ 应用重启后要等半小时才补上漏掉的备份），之后每 30 分钟查一次。
+    注意：仍依赖应用进程存活；进程挂掉期间到期的备份补不上（2026-12-25 漏备份
+    即此原因），所以 GET /api/autobackup 也会触发一次到期检查作为兜底。"""
     while True:
-        time.sleep(1800)
         try:
             _autobackup_maybe_run()
         except Exception:
             pass
+        time.sleep(1800)
 
 
 threading.Thread(target=_autobackup_loop, daemon=True).start()
 
 
+def _normalize_last_result(raw):
+    """规范化 lastResult 为 "ok|fail|时间|详情"。
+    v1.4.5 兼容：v1.4.2~1.4.4 的手动备份写过 "ok:时间 文件名"（单冒号分隔），
+    前端按 "|" 拆 ⇒ 整串当状态 ⇒ 明明成功却显示 ✗。这里统一归一，存量老数据
+    无需重跑备份也能正确显示。"""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if "|" in s:
+        return s
+    if s.startswith("ok:") or s.startswith("fail:"):
+        ok = s.startswith("ok:")
+        rest = s[3:] if ok else s[5:]
+        # 时间戳含空格（"2026-12-31 14:12"）⇒ 必须 rsplit 取最后一个空格，
+        # 用 partition 会把日期和时间切断（自测断言抓到过）。
+        stamp, _, detail = rest.rpartition(" ")
+        return "%s|%s|%s" % ("ok" if ok else "fail", stamp, detail)
+    return "fail||%s" % s[:120]
+
+
 def _autobackup_get(_m, _path, _query, headers, _body):
     _vault_require_token(headers, _query)
+    # v1.4.5 兜底：打开设置也算一次到期检查 —— 进程挂过又起来、或后台线程
+    # 节拍没赶上时，只要有人用就补上，不依赖那个 30 分钟的定时。
+    try:
+        _autobackup_maybe_run()
+    except Exception:
+        pass
     cfg = _autobackup_conf_read()
     return _json_bytes({
         "enabled": bool(cfg.get("enabled")),
@@ -1753,7 +1781,7 @@ def _autobackup_get(_m, _path, _query, headers, _body):
         "dir": cfg.get("dir") or "",
         "keep": cfg.get("keep") or 10,
         "lastRun": float(cfg.get("lastRun") or 0),
-        "lastResult": cfg.get("lastResult") or "",
+        "lastResult": _normalize_last_result(cfg.get("lastResult")),
         "confFile": AUTOBACKUP_CONF,
     })
 
@@ -1794,7 +1822,9 @@ def _autobackup_run(_m, _path, _query, headers, _body):
                                         loose=bool(os.environ.get("PB_DATA_DIR")))
     name = _backup_to_dir(real_dir, keep=int(cfg.get("keep") or 10))
     cfg["lastRun"] = time.time()
-    cfg["lastResult"] = "ok:%s %s" % (time.strftime("%Y-%m-%d %H:%M"), name)
+    # v1.4.5 修复：分隔符必须与自动到期路径一致用 "|"，用 ":" 会被前端
+    # 拆成一段当状态 ⇒ 明明成功却显示 ✗（2026-12-31 老板实测发现）。
+    cfg["lastResult"] = "ok|%s|%s" % (time.strftime("%Y-%m-%d %H:%M"), name)
     _autobackup_conf_write(cfg)
     return _json_bytes({"ok": True, "file": name, "dir": real_dir})
 

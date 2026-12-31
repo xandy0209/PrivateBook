@@ -1,7 +1,7 @@
 {
-  "version": "1.4.4",
-  "releaseDate": "2026-12-01",
-  "changelog": "设置弹窗间距修正——按钮行与上方输入行之间补齐间距，各设置块内行距统一。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.4/privatebook_1.4.4_all.fpk",
-  "sha256": "236c51372639937e144f2ee8dffde723f5623b3091a9875149d679340541cdb8"
+  "version": "1.4.5",
+  "releaseDate": "2026-12-31",
+  "changelog": "修复「立即备份」成功后状态误显示为 ✗；自动备份补漏——启动即检查到期、打开设置也触发检查。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.4.5/privatebook_1.4.5_all.fpk",
+  "sha256": "1831476f2bc3fb24958d2a49ab72d79ddf78e40f128cdac3d75c13812e5b885e"
 }
