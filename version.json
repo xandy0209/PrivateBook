@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "releaseDate": "2026-12-31",
-  "changelog": "密码库新增附件上传——任意文件类型，单个 ≤50MB、每条记录最多 20 个，加密落盘；下载强制为附件（不内联渲染），改密码时同步重封。",
-  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.5.0/privatebook_1.5.0_all.fpk",
-  "sha256": "a11a3f06ea8d41c607ec2e0f58b971f81e5421f4b9856c4cbb77a5970a475246"
+  "changelog": "修复附件上传报「接口不存在」——上传路由挂接位置有误，改为独立注册不再依赖路由表。",
+  "downloadUrl": "https://github.com/xandy0209/PrivateBook/releases/download/v1.5.1/privatebook_1.5.1_all.fpk",
+  "sha256": "afa220cc5e404f5c45a732805a6b590a90ba18049458e87f9f3be0744495866b"
 }

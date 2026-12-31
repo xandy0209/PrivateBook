@@ -35,7 +35,7 @@ import zipfile
 
 APP_NAME = "privatebook"
 APP_TITLE = "私人手册"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 # ----------------------------- 数据目录 -----------------------------
 # ⚠️ 不硬编码 /vol1（硬规则：不同设备系统盘可能是 vol2/vol3）。
@@ -2068,17 +2068,28 @@ def handle_request(method, path, query, headers, body, content_type=""):
     return result
 
 
+# multipart 上传路径表（需原始字节 + content_type，与 JSON 路由分开）
+_MULTIPART_PATHS = {
+    "/api/upload": _upload,
+    "/api/file/upload": _file_upload,
+}
+
+
 def _handle_inner(method, path, query, headers, body, content_type):
     key = (method, path)
+    # ⚠️ multipart 上传必须放在 _ROUTES 查表【之前】——它们需要原始字节
+    # body + content_type，不能走 JSON handler。v1.5.0 曾把 /api/file/upload
+    # 写在 `if key in _ROUTES:` 里面却没登记该键 ⇒ 条件永不成立 ⇒ 404
+    # 「接口不存在」（2026-12-31 老板实测发现）。
+    if method == "POST" and path in _MULTIPART_PATHS:
+        return _MULTIPART_PATHS[path](
+            method, path, query, headers,
+            body if isinstance(body, bytes) else b"", content_type)
     if key in _ROUTES:
         if path == "/api/upload":
             return _upload(method, path, query, headers,
                            body if isinstance(body, bytes) else b"",
                            content_type)
-        if path == "/api/file/upload":                        # v1.5.0 附件上传
-            return _file_upload(method, path, query, headers,
-                                body if isinstance(body, bytes) else b"",
-                                content_type)
         if path == "/api/restore":
             return _restore(method, path, query, headers,
                             body if isinstance(body, bytes) else b"",
